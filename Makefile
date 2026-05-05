@@ -1,14 +1,13 @@
-CC = gcc
-CFLAGS = -Wall -Wextra -std=c11
-TARGET = daemon
-SRC = daemon.c
+TARGET = file_system_monitoring_daemon
+SRC = file_system_monitoring_daemon.c
+LIBS = -lssl -lcrypto
 
 all: $(TARGET)
 
 $(TARGET): $(SRC)
-	$(CC) $(CFLAGS) -o $(TARGET) $(SRC)
+	gcc $(SRC) -o $(TARGET) $(LIBS)
 
 clean:
-	rm -f $(TARGET)
+	rm -f *.o $(TARGET)
 
 .PHONY: all clean
