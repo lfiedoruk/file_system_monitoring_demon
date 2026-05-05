@@ -92,21 +92,12 @@ int compute_sha256(const char *filepath, char *out_hex) {
     EVP_MD_CTX *ctx = EVP_MD_CTX_new();
     if (ctx == NULL) { close(fd); return -1; }
 
-    if (EVP_DigestInit(ctx, EVP_sha256()) != 1) {
-        EVP_MD_CTX_free(ctx);
-        close(fd);
-        return -1;
-    }
+    EVP_DigestInit(ctx, EVP_sha256());
 
     while ((n = read(fd, buf, sizeof(buf))) > 0) {
         EVP_DigestUpdate(ctx, buf, n);
     }
     close(fd);
-
-    if (n < 0) {
-        EVP_MD_CTX_free(ctx);
-        return -1;
-    }
 
     EVP_DigestFinal(ctx, hash, &hash_len);
     EVP_MD_CTX_free(ctx);
@@ -114,12 +105,21 @@ int compute_sha256(const char *filepath, char *out_hex) {
     for (int i = 0; i < SHA256_DIGEST_LENGTH; i++) {
         sprintf(out_hex + i * 2, "%02x", hash[i]);
     }
-    out_hex[SHA256_HEX_LEN - 1] = '\0';
 
     return 0;
 }
 
-FileList *scan_directory_recursive(const char *path, int recursive, FileList *list) {
+void free_list(FileList *list) {
+    free(list->files);
+    free(list);
+}
+
+FileList *scan_directory(const char *path, int recursive) {
+    FileList *list = malloc(sizeof(FileList));
+    list->count = 0;
+    list->capacity = 16;
+    list->files = malloc(list->capacity * sizeof(FileInfo));
+
     DIR *dir = opendir(path);
     if (dir == NULL) return list;
 
@@ -135,13 +135,20 @@ FileList *scan_directory_recursive(const char *path, int recursive, FileList *li
         if (stat(filepath, &st) < 0) continue;
 
         if (S_ISDIR(st.st_mode) && recursive) {
-            scan_directory_recursive(filepath, recursive, list);
+            FileList *sublist = scan_directory(filepath, recursive);
+            for (int i = 0; i < sublist->count; i++) {
+                if (list->count >= list->capacity) {
+                    list->capacity *= 2;
+                    list->files = realloc(list->files, list->capacity * sizeof(FileInfo));
+                }
+                list->files[list->count++] = sublist->files[i];
+            }
+            free_list(sublist);
             continue;
         }
 
         if (!S_ISREG(st.st_mode)) continue;
 
-        /* powiekszamy tablice jesli potrzeba */
         if (list->count >= list->capacity) {
             list->capacity *= 2;
             list->files = realloc(list->files, list->capacity * sizeof(FileInfo));
@@ -160,17 +167,7 @@ FileList *scan_directory_recursive(const char *path, int recursive, FileList *li
     return list;
 }
 
-FileList *scan_directory(const char *path, int recursive) {
-    FileList *list = malloc(sizeof(FileList));
-    list->count = 0;
-    list->capacity = 16;
-    list->files = malloc(list->capacity * sizeof(FileInfo));
-
-    return scan_directory_recursive(path, recursive, list);
-}
-
 void compare_and_log(const char *path, FileList *old, FileList *new) {
-    /* szukamy nowych i zmodyfikowanych plikow */
     for (int i = 0; i < new->count; i++) {
         int found = 0;
         for (int j = 0; j < old->count; j++) {
@@ -187,7 +184,6 @@ void compare_and_log(const char *path, FileList *old, FileList *new) {
         }
     }
 
-    /* szukamy usunietych plikow */
     for (int i = 0; i < old->count; i++) {
         int found = 0;
         for (int j = 0; j < new->count; j++) {
@@ -200,11 +196,6 @@ void compare_and_log(const char *path, FileList *old, FileList *new) {
             syslog(LOG_INFO, "Usunieto: %s/%s", path, old->files[i].name);
         }
     }
-}
-
-void free_list(FileList *list) {
-    free(list->files);
-    free(list);
 }
 
 void dump_state(const char *path, FileList *list) {
